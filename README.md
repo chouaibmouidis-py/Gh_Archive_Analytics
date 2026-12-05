@@ -5,8 +5,9 @@
 [![Python uv](https://img.shields.io/badge/managed%20by-uv-blue.svg)](https://github.com/astral-sh/uv)
 [![Docs](https://img.shields.io/badge/dbt%20Docs-GitHub%20Pages-brightgreen.svg)](https://chouaibmouidis-py.github.io/Gh_Archive_Analytics/)
 
-An end-to-end, high-throughput analytical platform processing **16.1M+ GitHub events** on local hardware with zero cloud cost, using Python
-> 📖 **Interactive Documentation & Lineage DAG:** [View dbt documentation](https://chouaibmouidis-py.github.io/Gh_Archive_Analytics/) *(or via GitHub Pages)*, DuckDB, and dbt 2.0.
+An end-to-end analytical platform processing **16.1M+ GitHub events** on local hardware using Python, DuckDB and dbt 2.0, without cloud compute services.
+
+> 📖 **Interactive Documentation & Lineage DAG:** [View dbt documentation](https://chouaibmouidis-py.github.io/Gh_Archive_Analytics/).
 
 
 
@@ -22,6 +23,9 @@ An end-to-end, high-throughput analytical platform processing **16.1M+ GitHub ev
 | **Storage Footprint** | **75x reduction** | Intermediate/mart storage cut down from **17 GB to 234 MB** |
 | **Data Quality** | **22 automated tests** | Zero duplicate events, partition integrity verified, reconciliation tested |
 | **Infrastructure Cost** | **$0.00** | Engineered entirely in-process using DuckDB and `uv` |
+
+These figures describe the recorded dataset and earlier measurements. They are
+not new performance measurements of the configurable lookback policy described below.
 
 ---
 
@@ -73,16 +77,28 @@ GitHub Archive (.json.gz)
 - **The Fix:** Removed the heavy raw `payload` from the general fact workflow and converted staging into an `ephemeral` model. Transformations focus solely on typed surrogate keys and flattened metadata.
 - **Result:** Execution dropped to **15.9s (~110x faster)**, and disk usage fell from **17 GB to 234 MB (~75x smaller)**.
 
-### 2. Subquery vs. Compile-time Literal Partition Pruning
+### 2. Compile-time Partition Pruning and Late Arrivals
 - **The Issue:** Filtering partitions using dynamic subqueries like `WHERE date >= (SELECT MAX(event_date) FROM {{ this }})` prevented DuckDB from pruning Hive partitions at compile time. DuckDB generated a `Nested Loop Join`, scanning all 72 parquet files instead of the targeted 24.
-- **The Fix:** Computed the watermark using Jinja (`run_query`) before building the SQL AST:
+- **The implementation:** Compute an inclusive partition start with Jinja
+  (`run_query`), then render that date as a SQL literal:
   ```sql
-  {% if is_incremental() and execute %}
-    {% set max_date = run_query("select max(event_date) from " ~ this).columns[0].values()[0] %}
+  {% if partition_start is not none %}
+  WHERE partition_date >= CAST('{{ partition_start }}' AS DATE)
   {% endif %}
-  WHERE partition_date >= CAST('{{ max_date }}' AS DATE)
   ```
-- **Result:** Query plans confirmed selective scans: `Scanning Files: 24/72`, eliminating redundant I/O.
+- **First build and full refresh:** Read all available Bronze partitions. The
+  initial load is no longer restricted to 15 January 2024.
+- **Incremental builds:** Start three calendar days before the greatest loaded
+  `partition_date`, inclusively. Configure this with `gh_archive_lookback_days`.
+  An existing but empty intermediate table also reads all partitions.
+- **Older arrivals:** Set `gh_archive_reprocess_from` to an explicit date and
+  rebuild the intermediate model and its downstream marts.
+- **Scan scope:** Literal predicates retain the partition-pruning approach. The
+  historical `24/72` scan applied to the previous latest-day-only policy; the
+  current lookback deliberately scans a wider date range.
+
+See [Incremental loading and recovery](INCREMENTAL_LOADING.md) for examples,
+boundary semantics and executable regression tests.
 
 ### 3. Build & Test dbt Models
 ```bash
@@ -115,6 +131,8 @@ Gh_Archive_Analytics/
 ├── docs/                        # Static dbt docs & Lineage assets for GitHub Pages
 ├── src/
 │   └── ingestion/               # Hourly archive downloader & Parquet converter
+├── tests/                       # Isolated dbt loading and recovery regression tests
+├── INCREMENTAL_LOADING.md       # Initial load, lookback and historical recovery
 ├── pyproject.toml               # Python dependencies managed by uv
 └── README.md
 ```

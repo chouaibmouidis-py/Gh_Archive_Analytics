@@ -4,6 +4,9 @@ profile: gh_archive
 
 model-paths: ["models"]
 
+vars:
+  gh_archive_lookback_days: 3
+
 models:
   gh_archive:
     staging:

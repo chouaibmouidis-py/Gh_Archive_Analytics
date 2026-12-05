@@ -5,8 +5,26 @@
     )
 }}
 
+{% set lookback_days = var('gh_archive_lookback_days', 3) %}
+{% if lookback_days is not integer or lookback_days < 0 %}
+    {{ exceptions.raise_compiler_error('gh_archive_lookback_days must be a non-negative integer') }}
+{% endif %}
+
+{% set partition_start = none %}
 {% if is_incremental() and execute %}
-    {% set max_date = run_query("select max(event_date) from " ~ this).columns[0].values()[0] %}
+    {% set reprocess_from = var('gh_archive_reprocess_from', none) %}
+    {% if reprocess_from is not none %}
+        {% set escaped_date = (reprocess_from | string).replace("'", "''") %}
+        {% set start_query %}
+            SELECT CAST('{{ escaped_date }}' AS DATE)
+        {% endset %}
+    {% else %}
+        {% set start_query %}
+            SELECT CAST(MAX(partition_date) - INTERVAL '{{ lookback_days }} days' AS DATE)
+            FROM {{ this }}
+        {% endset %}
+    {% endif %}
+    {% set partition_start = run_query(start_query).columns[0].values()[0] %}
 {% endif %}
 
 SELECT
@@ -25,10 +43,8 @@ SELECT
     _ingested_at
 FROM {{ ref('stg_events') }}
 
-{% if is_incremental() %}
-WHERE partition_date >= CAST('{{ max_date }}' AS DATE)
-{% else %}
-WHERE partition_date = '2024-01-15'
+{% if partition_start is not none %}
+WHERE partition_date >= CAST('{{ partition_start }}' AS DATE)
 {% endif %}
 QUALIFY ROW_NUMBER() OVER(
     PARTITION BY event_id

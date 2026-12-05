@@ -14,3 +14,10 @@ logs/
 target/
 dbt_packages/
 *.duckdb.DS_Store
+
+# Local assistant instructions and conversation history
+[Aa][Gg][Ee][Nn][Tt].[Mm][Dd]
+[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
+.aider*
+.codex/
+.claude/
